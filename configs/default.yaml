@@ -1,0 +1,38 @@
+# Configuration centrale du projet HMM Crypto.
+# Toute valeur utilisée par le code de src/ vient d'ici : aucun chemin ni paramètre en dur.
+# Les valeurs reprennent celles du notebook CRISP-DM de l'équipe pour rester cohérentes.
+
+project:
+  seed: 42
+
+data:
+  source: "yahoo_finance"
+  frequency: "1d"
+  start: "2018-01-01"
+  end_inclusive: "2026-11-18"
+  raw_dir: "data/raw"           # relatif à la racine du projet
+  processed_dir: "data/processed"
+  manifest: "configs/data_manifest.json"
+  assets:
+    BTC-USD: "Bitcoin"
+    ETH-USD: "Ethereum"
+
+# Découpage chronologique (identique au notebook) :
+# apprentissage 2018-2022, validation 2023-2024, test 2025-2026.
+splits:
+  fit_end: "2022-12-31"
+  validation_end: "2024-12-31"
+
+hmm:
+  n_states_grid: [2, 3, 4, 5, 6, 7, 8]
+  covariance_type: "full"
+  n_iter: 800
+  tol: 1.0e-4
+  min_covar: 1.0e-3
+  restarts_seeds: [0, 7, 13, 23, 42]
+
+backtest:
+  # Hypothèses de frictions de marché (à justifier dans le rapport).
+  fees_bps: 10          # frais par transaction, en points de base
+  slippage_bps: 5       # glissement de prix, en points de base
+  periods_per_year: 365 # les cryptomonnaies cotent 7 jours sur 7

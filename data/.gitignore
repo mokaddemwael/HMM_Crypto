@@ -1,0 +1,5 @@
+# Les données (brutes et préparées) ne sont pas versionnées :
+# chacun les régénère avec `python collecte_donnees.py`, et le manifeste
+# configs/data_manifest.json garantit que tout le monde a les mêmes fichiers.
+*
+!.gitignore
