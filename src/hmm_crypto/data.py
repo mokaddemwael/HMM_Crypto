@@ -47,7 +47,8 @@ def _normalise_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _parse_dates(s: pd.Series) -> pd.DatetimeIndex:
-    if np.issubdtype(s.dtype, np.number):
+    # pandas.api.types fonctionne aussi avec le dtype texte de pandas >= 3 (np.issubdtype plantait)
+    if pd.api.types.is_numeric_dtype(s):
         # Unix epoch: Binance uses milliseconds, others seconds
         unit = "ms" if s.median() > 1e11 else "s"
         idx = pd.to_datetime(s, unit=unit, utc=True)

@@ -1,3 +1,12 @@
+"""Etape 1 du projet : collecte des donnees brutes (OHLCV journalieres) de BTC et ETH.
+
+Source : Yahoo Finance (bibliotheque yfinance). Les donnees sont sauvegardees
+telles quelles dans data/raw/<TICKER>_1d.csv, avec un fichier *_metadata.json
+(source, periode, date de telechargement) pour la tracabilite.
+Ces CSV sont ensuite lus par le notebook CRISP-DM et par scripts/run_pipeline.py.
+
+Lancer :  python collecte_donnees.py
+"""
 
 from pathlib import Path
 from datetime import datetime, timezone
@@ -42,6 +51,9 @@ def collecter(ticker, nom):
     print(f"Collecte : {nom} ({ticker})")
     print(f"{'=' * 50}")
 
+    # Telechargement Yahoo Finance : une ligne par jour (Open, High, Low, Close, Adj Close, Volume)
+    # auto_adjust=False : on garde les prix bruts, sans ajustement automatique
+    # keepna=True       : on garde les jours avec valeurs manquantes (aucun nettoyage ici)
     df = yf.download(
         tickers=ticker,
         start=DATE_DEBUT,

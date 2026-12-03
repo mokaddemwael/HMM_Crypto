@@ -77,9 +77,10 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     log.info("Data: %d rows  %s -> %s", len(df), df.index[0].date(), df.index[-1].date())
 
+    # ---- 0. Features : OHLCV -> variables observables du HMM (toutes causales)
     feats = build_features(df).dropna()
-    cols = [c.strip() for c in args.features.split(",")]
-    X_raw = feats[cols].to_numpy()
+    cols = [c.strip() for c in args.features.split(",")]   # ex. log_ret, vol_20
+    X_raw = feats[cols].to_numpy()                         # matrice d'observations (T jours x d features)
 
     # ---- 1. Model selection: on the FIRST training window only (no peeking at the test period)
     sel_slice = slice(0, args.train_window)
@@ -97,11 +98,11 @@ def main():
     log.info("Model selection:\n%s\n-> K = %d (%s)", sel.round(3).to_string(), K, how)
 
     # ---- 2. Ex-post descriptive analysis on the full sample (interpretation only)
-    scaler = Standardizer().fit(X_raw)
+    scaler = Standardizer().fit(X_raw)       # ici on ajuste sur tout l'echantillon : interpretation seulement
     X = scaler.transform(X_raw)
-    model = GaussianHMM(K, n_init=5, random_state=args.seed).fit(X)
-    stats = regime_statistics(model, X, feats["log_ret"].to_numpy())
-    labels = label_regimes(stats)
+    model = GaussianHMM(K, n_init=5, random_state=args.seed).fit(X)   # Baum-Welch (EM)
+    stats = regime_statistics(model, X, feats["log_ret"].to_numpy())  # rendement/vol/duree par regime
+    labels = label_regimes(stats)            # noms economiques : calme / normal / turbulent
     stats.index = labels
     stats.to_csv(out / "regime_statistics.csv")
     log.info("Regimes (full sample, ex-post):\n%s", stats.round(4).to_string())
@@ -130,11 +131,12 @@ def main():
     cfg = WalkForwardConfig(feature_cols=tuple(cols), n_states=K, train_window=args.train_window,
                             refit_every=args.refit_every, random_state=args.seed)
     log.info("Walk-forward (%d refits)...", int(np.ceil((len(feats) - cfg.train_window) / cfg.refit_every)))
-    fc = walk_forward_forecast(feats, cfg)
+    fc = walk_forward_forecast(feats, cfg)   # previsions du regime de demain, hors-echantillon
     fc.to_csv(out / "walk_forward_forecast.csv")
     names = {"expected_return": "HMM directionnelle", "mean_variance": "HMM moyenne-variance"}
     bts = {}
     for method in STRATEGIES:
+        # prevision -> position (0..1) -> backtest avec frais, compare au Buy & Hold
         pos = signal_from_forecast(fc, method=method, allow_short=args.allow_short)
         bts[names[method]] = run_backtest(df["close"], pos, cost_bps=args.cost_bps)
         bts[names[method]].to_csv(out / f"backtest_{method}.csv")

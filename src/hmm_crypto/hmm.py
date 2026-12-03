@@ -152,11 +152,13 @@ class GaussianHMM:
         T, d = X.shape
         out = np.empty((T, self.n_states))
         for j in range(self.n_states):
+            # Sigma_j = L L^T (Cholesky) : evite d'inverser Sigma_j directement (stable numeriquement)
             L = np.linalg.cholesky(self.covars_[j])
-            diff = X - self.means_[j]
-            z = np.linalg.solve(L, diff.T)  # (d, T)
-            maha = np.sum(z**2, axis=0)
-            log_det = 2.0 * np.sum(np.log(np.diag(L)))
+            diff = X - self.means_[j]                  # x_t - mu_j pour tous les jours t
+            z = np.linalg.solve(L, diff.T)  # (d, T)   # z = L^{-1}(x - mu)
+            maha = np.sum(z**2, axis=0)                # distance de Mahalanobis au carre
+            log_det = 2.0 * np.sum(np.log(np.diag(L)))  # log|Sigma_j| = 2 * somme(log diag(L))
+            # log de la densite gaussienne multivariee N(x; mu_j, Sigma_j)
             out[:, j] = -0.5 * (d * _LOG_2PI + log_det + maha)
         return out
 
@@ -170,27 +172,38 @@ class GaussianHMM:
     # s_t = sum_j alpha~_t(j), so nothing under/overflows and
     #     log P(x_{1:T}) = sum_t (log s_t + c_t).
     def _forward_scaled(self, log_b: np.ndarray):
+        """Passe avant (forward) : alpha_t(j) = P(s_t = j | x_1..x_t), c.-a-d. la probabilite FILTREE.
+
+        C'est la seule quantite causale (n'utilise que le passe) : elle sert donc
+        pour le trading. Chaque alpha_t est renormalise pour eviter l'underflow.
+        """
         T, K = log_b.shape
-        c = log_b.max(axis=1)
-        b = np.exp(log_b - c[:, None])
+        c = log_b.max(axis=1)                 # decalage par ligne (astuce "log-sum-exp")
+        b = np.exp(log_b - c[:, None])        # densites d'emission mises a l'echelle (<= 1)
         A = self.transmat_
         alpha = np.empty((T, K))
-        s = np.empty(T)
+        s = np.empty(T)                       # facteurs de normalisation s_t
+        # Initialisation : alpha_1(j) ∝ pi_j * b_j(x_1)
         a = self.startprob_ * b[0]
         s[0] = a.sum()
         alpha[0] = a / s[0]
+        # Recurrence : alpha_t(j) ∝ [ sum_i alpha_{t-1}(i) A_ij ] * b_j(x_t)
+        #   (alpha[t-1] @ A) = prediction de l'etat du jour t ; on multiplie par la vraisemblance de x_t
         for t in range(1, T):
             a = (alpha[t - 1] @ A) * b[t]
             s[t] = a.sum()
             alpha[t] = a / s[t]
+        # log P(x_1..x_T) = somme des log des facteurs de normalisation (+ decalages c_t)
         ll = float(np.sum(np.log(s)) + np.sum(c))
         return alpha, s, b, ll
 
     def _backward_scaled(self, b: np.ndarray, s: np.ndarray) -> np.ndarray:
+        """Passe arriere (backward) : beta_t(i) ∝ P(x_{t+1}..x_T | s_t = i), meme normalisation que forward."""
         T, K = b.shape
         A = self.transmat_
-        beta = np.ones((T, K))
+        beta = np.ones((T, K))                # beta_T(i) = 1
         for t in range(T - 2, -1, -1):
+            # beta_t(i) = sum_j A_ij * b_j(x_{t+1}) * beta_{t+1}(j)
             beta[t] = (A @ (b[t + 1] * beta[t + 1])) / s[t + 1]
         return beta
 
@@ -200,9 +213,11 @@ class GaussianHMM:
         return alpha, ll
 
     def _e_step(self, X: np.ndarray):
+        """Etape E de Baum-Welch : calcule gamma (etats) et xi (transitions) avec les parametres courants."""
         log_b = self._log_emission(X)
         alpha, s, b, ll = self._forward_scaled(log_b)
         beta = self._backward_scaled(b, s)
+        # gamma_t(i) = P(s_t = i | x_1..x_T) ∝ alpha_t(i) * beta_t(i)   (probabilite LISSEE : utilise le futur)
         gamma = alpha * beta
         gamma /= gamma.sum(axis=1, keepdims=True)
         # sum_t xi_t(i,j) = sum_t alpha_t(i) A_ij b_j(x_{t+1}) beta_{t+1}(j) / s_{t+1}
@@ -214,21 +229,29 @@ class GaussianHMM:
     # Baum-Welch
     # ------------------------------------------------------------------ #
     def _m_step(self, X: np.ndarray, gamma: np.ndarray, xi_sum: np.ndarray) -> None:
+        """Etape M de Baum-Welch : re-estime (pi, A, mu, Sigma) en maximisant la vraisemblance esperee."""
         K, d = self.n_states, X.shape[1]
+        # pi_i = gamma_1(i)  (probabilite d'etre dans l'etat i au premier jour)
         self.startprob_ = np.clip(gamma[0], 1e-12, None)
         self.startprob_ /= self.startprob_.sum()
 
+        # A_ij = (nb. attendu de transitions i->j) / (nb. attendu de departs de i)
+        # + petit a priori de Dirichlet (transition_prior) : evite des probabilites nulles
         counts = xi_sum + self.transition_prior
         self.transmat_ = counts / counts.sum(axis=1, keepdims=True)
 
+        # Nk = nombre de jours "attribues" a chaque etat (poids = gamma)
         Nk = gamma.sum(axis=0) + 1e-12
+        # mu_j = moyenne des observations ponderee par gamma_t(j)
         self.means_ = (gamma.T @ X) / Nk[:, None]
         covars = np.empty((K, d, d))
         for j in range(K):
             diff = X - self.means_[j]
+            # Sigma_j = covariance ponderee par gamma_t(j)
             C = (gamma[:, j, None] * diff).T @ diff / Nk[j]
             if self.covariance_type == "diag":
-                C = np.diag(np.diag(C))
+                C = np.diag(np.diag(C))   # "diag" : on ignore les correlations entre features
+            # min_covar : petite diagonale ajoutee pour garder Sigma inversible
             covars[j] = C + self.min_covar * np.eye(d)
         self.covars_ = covars
 
@@ -236,7 +259,9 @@ class GaussianHMM:
         """K-means++-style initialisation of the emissions, sticky transitions."""
         T, d = X.shape
         K = self.n_states
+        # EM ne trouve qu'un optimum LOCAL : une bonne initialisation est essentielle.
         # k-means++ seeding followed by a few Lloyd iterations
+        # (on choisit des centres initiaux bien dispersés, puis on affine avec k-means)
         centers = [X[rng.integers(T)]]
         for _ in range(1, K):
             d2 = np.min(((X[:, None, :] - np.array(centers)[None]) ** 2).sum(-1), axis=1)
@@ -274,18 +299,20 @@ class GaussianHMM:
         rng = np.random.default_rng(self.random_state)
 
         best_ll, best = -np.inf, None
+        # Plusieurs redemarrages aleatoires (n_init) ; on garde celui de meilleure log-vraisemblance
         for _ in range(self.n_init):
             self._init_params(X, rng)
             hist = FitHistory()
             prev = -np.inf
             for it in range(self.n_iter):
-                gamma, xi_sum, ll = self._e_step(X)
+                gamma, xi_sum, ll = self._e_step(X)       # E : etats caches probables
                 hist.log_likelihoods.append(ll)
+                # Arret quand le gain de log-vraisemblance devient < tol (EM ne decroit jamais)
                 if ll - prev < self.tol and it > 0:
                     hist.converged = True
                     break
                 prev = ll
-                self._m_step(X, gamma, xi_sum)
+                self._m_step(X, gamma, xi_sum)            # M : mise a jour des parametres
             hist.n_iter = len(hist.log_likelihoods)
             final_ll = hist.log_likelihoods[-1]
             if final_ll > best_ll:
@@ -337,13 +364,14 @@ class GaussianHMM:
         log_b = self._log_emission(X)
         T, K = log_b.shape
         log_A = np.log(self.transmat_)
-        delta = np.empty((T, K))
-        psi = np.zeros((T, K), dtype=int)
+        delta = np.empty((T, K))   # delta_t(j) = meilleur log-score d'un chemin finissant en j au jour t
+        psi = np.zeros((T, K), dtype=int)  # psi_t(j) = etat precedent optimal (pour remonter le chemin)
         delta[0] = np.log(self.startprob_) + log_b[0]
         for t in range(1, T):
-            cand = delta[t - 1][:, None] + log_A  # (i, j)
-            psi[t] = np.argmax(cand, axis=0)
+            cand = delta[t - 1][:, None] + log_A  # (i, j) : score pour passer de i a j
+            psi[t] = np.argmax(cand, axis=0)       # on garde le meilleur predecesseur i pour chaque j
             delta[t] = cand[psi[t], np.arange(K)] + log_b[t]
+        # Retour en arriere (backtracking) depuis le meilleur etat final
         path = np.empty(T, dtype=int)
         path[-1] = int(np.argmax(delta[-1]))
         for t in range(T - 2, -1, -1):
@@ -373,7 +401,9 @@ class GaussianHMM:
     def n_parameters(self) -> int:
         """Number of free parameters p (used by AIC/BIC)."""
         K, d = self.n_states, self.n_features_
+        # Covariances : matrice symetrique d(d+1)/2 par etat ("full") ou d par etat ("diag")
         cov = K * d * (d + 1) // 2 if self.covariance_type == "full" else K * d
+        # (K-1) pour pi + K(K-1) pour A (lignes sommant a 1) + K*d moyennes + covariances
         return (K - 1) + K * (K - 1) + K * d + cov
 
     def aic(self, X: np.ndarray) -> float:

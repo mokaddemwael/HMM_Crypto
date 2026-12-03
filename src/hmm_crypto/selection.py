@@ -47,9 +47,9 @@ def select_n_states(
     generalise. See scripts/feature_ablation.py.
     """
     T = len(X)
-    split = int(T * (1 - val_fraction))
+    split = int(T * (1 - val_fraction))   # coupure temporelle : 70 % apprentissage / 30 % validation
     rows = []
-    for k in n_states_range:
+    for k in n_states_range:              # un HMM par nombre d'etats K candidat
         m = GaussianHMM(k, covariance_type=covariance_type, n_init=n_init,
                         random_state=random_state).fit(X)
         row = {
@@ -81,9 +81,9 @@ def regime_statistics(
     model: GaussianHMM, X: np.ndarray, returns: np.ndarray, periods_per_year: int = 365
 ) -> pd.DataFrame:
     """Posterior-weighted statistics of the *raw* log-returns in each state."""
-    gamma = model.predict_proba(X)
-    w = gamma / gamma.sum(axis=0, keepdims=True)
-    mu = w.T @ returns
+    gamma = model.predict_proba(X)                     # P(etat k | donnees) pour chaque jour
+    w = gamma / gamma.sum(axis=0, keepdims=True)       # poids normalises par etat
+    mu = w.T @ returns                                 # rendement moyen par etat (moyenne ponderee)
     var = np.einsum("tk,tk->k", w, (returns[:, None] - mu[None]) ** 2)
     sd = np.sqrt(var)
     return pd.DataFrame({

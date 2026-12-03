@@ -51,10 +51,14 @@ def walk_forward_forecast(features: pd.DataFrame, cfg: WalkForwardConfig) -> pd.
         raise ValueError(f"Need more than train_window={cfg.train_window} rows, got {T}")
 
     out = []
+    # Boucle "walk-forward" : tous les `refit_every` jours on re-entraine le modele
+    # sur le PASSE uniquement [start, t0), puis on prevoit le bloc [t0, t_end).
     for t0 in range(cfg.train_window, T, cfg.refit_every):
         t_end = min(t0 + cfg.refit_every, T)
+        # fenetre glissante (730 j par defaut) ou fenetre croissante (expanding=True)
         start = 0 if cfg.expanding else t0 - cfg.train_window
 
+        # Standardisation ajustee sur l'entrainement SEUL (sinon fuite d'information du futur)
         scaler = Standardizer().fit(X_all[start:t0])
         X_train = scaler.transform(X_all[start:t0])
         model = GaussianHMM(
@@ -62,13 +66,17 @@ def walk_forward_forecast(features: pd.DataFrame, cfg: WalkForwardConfig) -> pd.
             n_init=cfg.n_init, random_state=cfg.random_state,
         ).fit(X_train)
 
+        # Les etats sont definis a une permutation pres : on les nomme par leur volatilite
+        # (calme / normal / turbulent) pour qu'ils gardent le meme sens a chaque re-entrainement
         stats = regime_statistics(model, X_train, r_all[start:t0])
         labels = label_regimes(stats)
-        mu = stats["mean_daily_ret"].to_numpy()
-        var = stats["vol_daily"].to_numpy() ** 2
+        mu = stats["mean_daily_ret"].to_numpy()          # rendement moyen par regime
+        var = stats["vol_daily"].to_numpy() ** 2         # variance par regime
 
         # Forward filter over [start, t_end): alpha_t depends only on x_{start..t}
+        # -> probabilite causale P(s_t | x_1..t), jamais la probabilite lissee
         filt = model.filter_proba(scaler.transform(X_all[start:t_end]))[t0 - start:]
+        # Prevision du regime de DEMAIN : P(s_{t+1} | x_1..t) = alpha_t @ A
         p_next = filt @ model.transmat_
 
         block = pd.DataFrame(index=data.index[t0:t_end])
@@ -106,15 +114,18 @@ def signal_from_forecast(
         a turbulent regime -- cf. Moreira & Muir (2017), "Volatility-Managed
         Portfolios", Journal of Finance.
     """
-    e = forecast["exp_ret_next"]
+    e = forecast["exp_ret_next"]   # rendement attendu de demain selon le HMM
     if method == "expected_return":
+        # Strategie directionnelle : investi (100 %) si on attend un rendement > seuil, sinon cash
         pos = pd.Series(0.0, index=forecast.index)
         pos[e > threshold] = 1.0
         if allow_short:
             pos[e < -threshold] = -1.0
     elif method == "mean_variance":
+        # Strategie "moyenne-variance" : exposition = rendement attendu / (aversion * variance prevue)
+        # => on reduit l'exposition quand le HMM prevoit un regime turbulent
         w = e / (risk_aversion * forecast["exp_var_next"])
-        pos = w.clip(-1.0 if allow_short else 0.0, 1.0)
+        pos = w.clip(-1.0 if allow_short else 0.0, 1.0)   # pas de levier : poids dans [0, 1]
     else:
         raise ValueError(f"unknown method {method!r}; choose from {STRATEGIES}")
     return pos.rename("position")

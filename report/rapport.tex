@@ -1,0 +1,318 @@
+% =====================================================================
+% Rapport -- Projet Math 5INFINI : régimes de marché des cryptomonnaies par HMM
+% Compilation : pdflatex rapport  (deux passes pour la table des matières ; bibliographie intégrée)
+% Les tableaux et macros (\btcSharpeBH, ...) sont GÉNÉRÉS : python scripts/make_report_assets.py
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{hyperref}
+
+% Macros générées automatiquement (chiffres clés) -- voir scripts/make_report_assets.py
+\input{tables/macros.tex}
+
+\newcommand{\todo}[1]{\textbf{[À COMPLÉTER : #1]}}
+\newcommand{\R}{\mathbb{R}}
+\renewcommand{\P}{\mathbb{P}}
+
+\title{Détection et prédiction des régimes de marché des cryptomonnaies\\
+par modèles de Markov cachés (HMM)}
+\author{\todo{noms des membres de l'équipe} \\[1ex]
+Projet Math en Finance et Assurance -- 5INFINI \\
+Encadrants : Mohamed Anis Ben Lasmar, Mohsen Chebbi}
+\date{\todo{date de remise}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Nous modélisons les régimes de marché de Bitcoin et d'Ethereum (données journalières
+Yahoo~Finance, 2018--2026) par un modèle de Markov caché à émissions gaussiennes, entièrement
+programmé en NumPy et validé par énumération exhaustive sur de petits cas. Nous vérifions
+l'hypothèse gaussienne (elle est rejetée : kurtosis en excès de \btcKurt{} pour BTC et
+\ethKurt{} pour ETH), nous mesurons dans quelle mesure le mélange du HMM compense ce défaut,
+puis nous évaluons hors échantillon (\emph{walk-forward}, frais inclus) deux stratégies fondées sur
+la prévision du régime. Résultat principal : le HMM isole surtout des régimes de
+\emph{volatilité} et non de direction ; les stratégies réduisent la volatilité mais n'améliorent
+le ratio de Sharpe d'aucun des deux actifs par rapport au \emph{Buy \& Hold}, sans que
+l'écart soit statistiquement distinguable de zéro.
+\end{abstract}
+
+\tableofcontents
+
+%% ---------------------------------------------------------------------
+\section{Introduction et problématique}
+Les cryptomonnaies alternent phases de hausse, de baisse et de forte turbulence ; l'état
+sous-jacent du marché n'est pas observé directement, seuls les prix le sont. Un HMM
+formalise cette idée (modèles à changement de régime, cf.~\cite{hamilton}) : un régime caché évolue selon une chaîne de Markov et gouverne la loi des
+observations. La problématique est la suivante :
+\emph{comment identifier et caractériser les régimes cachés (haussier, baissier, panique) de
+Bitcoin et d'Ethereum, estimer leurs transitions, puis tester si l'information sur le régime
+améliore la décision d'investissement par rapport à une stratégie \emph{Buy \& Hold} ?}
+
+Conformément au cahier des charges, le projet suit trois phases : analyse du modèle
+(\S\ref{sec:theorie}), implémentation numérique (\S\ref{sec:impl}) puis simulations et
+interprétations (\S\ref{sec:simul}).
+
+%% ---------------------------------------------------------------------
+\section{Phase 1 -- Cadre théorique}\label{sec:theorie}
+\paragraph{Article étudié.} \todo{référence complète de l'article scientifique analysé, résumé
+de sa contribution et lien avec notre implémentation -- le dépôt ne contient pas cette référence}.
+
+\subsection{Définition du HMM gaussien}
+Soit $(s_t)_{t=1}^T$ une chaîne de Markov cachée à $K$ états et $(x_t)_{t=1}^T$, $x_t\in\R^d$,
+les observations. Le modèle est défini par $\theta=(\pi,A,\mu,\Sigma)$ :
+\begin{align*}
+\pi_i &= \P(s_1=i), &
+A_{ij} &= \P(s_{t+1}=j\mid s_t=i), &
+x_t\mid s_t=k &\sim \mathcal N(\mu_k,\Sigma_k).
+\end{align*}
+Deux hypothèses sont fondamentales : la propriété de Markov d'ordre~1 sur $s_t$ et
+l'indépendance conditionnelle des observations sachant les états.
+
+\subsection{Les trois problèmes de Rabiner}
+Nous suivons la présentation de~\cite{rabiner}.
+\begin{itemize}
+\item \textbf{Évaluation} -- calculer $\P(x_{1:T}\mid\theta)$ par l'algorithme
+\emph{forward} : $\alpha_t(j)=\big[\sum_i\alpha_{t-1}(i)A_{ij}\big]\,b_j(x_t)$. En le
+normalisant à chaque pas, $\alpha_t(j)=\P(s_t=j\mid x_{1:t})$ est la \emph{probabilité filtrée},
+la seule quantité qui n'utilise pas le futur.
+\item \textbf{Décodage} -- trouver le chemin le plus probable $\arg\max_{s_{1:T}}\P(s_{1:T}\mid x_{1:T})$
+par l'algorithme de \emph{Viterbi}~\cite{viterbi} (programmation dynamique en log).
+\item \textbf{Apprentissage} -- estimer $\theta$ par \emph{Baum-Welch}~\cite{baum} (algorithme EM) :
+l'étape E calcule $\gamma_t(i)=\P(s_t=i\mid x_{1:T})$ et $\xi_t(i,j)$, l'étape M réestime
+$\pi,A,\mu,\Sigma$ ; la log-vraisemblance ne décroît jamais, mais on n'atteint qu'un optimum
+\emph{local} (d'où des redémarrages multiples).
+\end{itemize}
+
+\subsection{Choix du nombre d'états}
+Les critères $\mathrm{AIC}=-2\ln L+2p$ et $\mathrm{BIC}=-2\ln L+p\ln T$ ($p$ = nombre de
+paramètres libres)~\cite{akaike,schwarz} pénalisent la complexité ; nous y ajoutons la vraisemblance sur un bloc de
+validation chronologique. Ces critères supposent un modèle bien spécifié (cf.~\S\ref{sec:gauss}).
+
+\subsection{Avantages et inconvénients}
+\begin{center}\small
+\begin{tabular}{p{0.46\textwidth}p{0.46\textwidth}}
+\toprule
+\textbf{Avantages} & \textbf{Inconvénients} \\
+\midrule
+Cadre probabiliste : probabilités de régime et de transition, durées moyennes $1/(1-A_{ii})$ &
+Émissions gaussiennes : mal adaptées aux queues épaisses des cryptomonnaies \\
+Capte le regroupement de volatilité par un mélange de lois & Durée de séjour géométrique (sans mémoire) \\
+Algorithmes exacts et efficaces ($O(TK^2)$) & Optima locaux de l'EM, états définis à une permutation près \\
+Interprétable (régimes calme / turbulent) & Le nombre d'états $K$ n'est pas identifiable de façon fiable (BIC sur-sélectionne) \\
+Prévision du régime à $t+1$ : $\alpha_t A$ & Lissage et Viterbi utilisent le futur : inutilisables pour le trading \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%% ---------------------------------------------------------------------
+\section{Phase 2 -- Implémentation numérique}\label{sec:impl}
+\subsection{Données}
+Les données sont les chandeliers journaliers (OHLCV) de BTC-USD et ETH-USD téléchargés sur
+Yahoo~Finance (\texttt{collecte\_donnees.py}), du 01/01/2018 au 18/11/2026 (3\,244 jours chacun). Les
+fichiers bruts ne sont jamais modifiés. Le notebook CRISP-DM documente l'exploration, la qualité des
+données et le choix des variables.
+
+\subsection{Architecture du code}
+Le package \texttt{hmm\_crypto} (dossier \texttt{src/}) est organisé en modules :
+\texttt{hmm} (HMM gaussien programmé à la main : forward-backward normalisé, Viterbi,
+Baum-Welch, AIC/BIC), \texttt{features} (rendements, volatilités réalisée et de Parkinson~\cite{parkinson},
+amplitude, RSI, MACD, volume), \texttt{selection} (choix de $K$, statistiques de régime),
+\texttt{strategy} (\emph{walk-forward}), \texttt{backtest} (moteur et métriques),
+\texttt{simulate} (marché synthétique à vérité connue) et \texttt{gaussianity} (tests de
+normalité, \S\ref{sec:gauss}). Les scripts \texttt{scripts/run\_pipeline.py} et
+\texttt{scripts/verifier\_gaussianite.py} reproduisent tous les résultats.
+
+\subsection{Validation de l'implémentation}
+La suite de tests (\texttt{pytest}) vérifie notamment : (i) la vraisemblance, les postérieurs et le
+chemin de Viterbi contre l'\textbf{énumération exhaustive} des $K^T$ chemins ; (ii) la croissance
+monotone de la log-vraisemblance d'EM ; (iii) le recouvrement des paramètres d'un HMM simulé ;
+(iv) l'\textbf{absence d'anticipation} (modifier le futur ne change ni les variables, ni le filtrage,
+ni les signaux passés) ; (v) le décalage d'un jour du backtest (la position décidée à la clôture de
+$t$ ne gagne que le rendement de $t+1$).
+
+%% ---------------------------------------------------------------------
+\section{Phase 3 -- Simulations et interprétations}\label{sec:simul}
+
+\subsection{Vérification de l'hypothèse gaussienne}\label{sec:gauss}
+Le HMM suppose que les observations sont gaussiennes \emph{conditionnellement au régime}. Nous
+examinons (a) la loi marginale de chaque variable injectée dans le HMM, par histogramme et
+Q-Q plot et par cinq tests (Shapiro-Wilk~\cite{sw}, Jarque-Bera~\cite{jb}, D'Agostino, Lilliefors~\cite{lilliefors}, Anderson-Darling ;
+$H_0$ : la loi est gaussienne), et (b) la qualité du HMM ajusté, par les pseudo-résidus de
+prévision~\cite{zucchini} $z_t=\Phi^{-1}\!\big(F_t(x_t)\big)$ où $F_t$ est la fonction de répartition prédictive du modèle :
+si celui-ci est correct, les $z_t$ suivent exactement $\mathcal N(0,1)$.
+
+\input{tables/gauss_marginale.tex}
+
+\paragraph{Résultat (a).} La normalité est rejetée par les 5~tests pour toutes les séries
+(tableau~\ref{tab:gauss_marg}, figures~\ref{fig:gauss_btc}). Pour le rendement, l'asymétrie est
+négative (BTC : \btcSkew, ETH : \ethSkew) et les queues sont très épaisses : kurtosis en excès de
+\btcKurt{} (BTC) et \ethKurt{} (ETH) contre~0 pour une loi normale, \btcThreeSigma\,\% des jours de
+BTC à plus de $3\sigma$ contre 0,27\,\% attendu, et une loi de Student ajustée à $\nu=\btcNu$
+degrés de liberté. Pour \texttt{Log\_Amplitude} et \texttt{Log\_Volatilite\_30j}, le rejet est
+statistiquement net mais l'écart reste modéré (kurtosis en excès inférieure à~1) : avec plus de
+2\,500 observations, tout test détecte un petit écart.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[height=0.82\textheight,keepaspectratio]{figures/gauss_btc_marginales.png}
+\caption{BTC : histogrammes avec normale et Student-t ajustées, et Q-Q plots (équivalent pour ETH dans
+\texttt{results/gaussianite}).}\label{fig:gauss_btc}
+\end{figure}
+
+\input{tables/gauss_pseudo.tex}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/gauss_pseudo_residus_qq.png}
+\caption{Q-Q plots des pseudo-résidus du HMM selon le nombre d'états $K$.}\label{fig:pseudo}
+\end{figure}
+
+\paragraph{Résultat (b).} Pour $K=1$ (une seule gaussienne), les pseudo-résidus reproduisent
+exactement la loi marginale (kurtosis~\btcPseudoKOne{} pour BTC). L'ajout de régimes réduit nettement la
+kurtosis résiduelle (tableau~\ref{tab:gauss_pseudo}, figure~\ref{fig:pseudo}) : le mélange gaussien
+du HMM compense en partie les queues épaisses, chaque régime ayant sa propre variance. Mais
+un HMM à $K=3$ états laisse encore une kurtosis résiduelle de \btcPseudoKThree{} (BTC) et \ethPseudoKThree{} (ETH),
+et la normalité des pseudo-résidus reste rejetée même pour $K=7$ (kurtosis résiduelle de \btcPseudoKSeven{}
+pour BTC et \ethPseudoKSeven{} pour ETH) ; la décroissance n'est pas strictement monotone
+(optimum local de l'EM possible). \textbf{Conclusion :} l'hypothèse gaussienne
+n'est pas satisfaite ; le modèle gaussien reste utile comme approximation par mélange, mais
+il explique pourquoi le BIC cherche à ajouter des états.
+\emph{Limites :} diagnostic en échantillon (paramètres estimés sur les mêmes données) ;
+\emph{pistes :} émissions Student-t, mélange de gaussiennes par état, HMM semi-markovien.
+
+\subsection{Validation sur marché simulé}
+Les algorithmes sont exacts (tests contre l'énumération exhaustive), mais cela ne garantit pas que
+les \emph{régimes} soient bien retrouvés avec des variables réalistes. Sur un marché synthétique à
+trois régimes connus (haussier, baissier, panique), le HMM entraîné avec les variables (rendement,
+volatilité sur 20~jours) obtient une précision de Viterbi de \simAcc{} (après appariement optimal des
+états). Ce score est \textbf{faible} : le régime haussier occupe \simShareBull{} des jours et un
+classifieur « toujours haussier » atteindrait \simBase{}, tandis que le régime panique (\simSharePanic{} des
+jours) est rare, donc quasi non identifiable. Le tableau~\ref{tab:regimes_sim} montre que le régime
+« calme » correspond au régime haussier simulé, alors que baissier et panique sont mélangés dans le régime
+« turbulent » : la volatilité sert de critère principal. La reconstruction des régimes dépend donc
+fortement des variables d'observation (\texttt{scripts/feature\_ablation.py}) et des fréquences des états.
+\input{tables/regimes_sim.tex}
+
+\subsection{Régimes estimés sur BTC et ETH}
+Le tableau~\ref{tab:regimes_btc} (BTC) et le tableau~\ref{tab:regimes_eth} (ETH) donnent les
+caractéristiques des trois régimes estimés sur l'échantillon complet (lecture \emph{ex post}, avec
+Viterbi). Les régimes sont nommés par leur volatilité.
+\input{tables/regimes_btc.tex}
+\input{tables/regimes_eth.tex}
+\paragraph{Interprétation.} Le HMM sépare avant tout des niveaux de \textbf{volatilité}. Pour BTC aucun
+régime n'a un rendement moyen nettement négatif ; pour ETH, le régime turbulent a un rendement moyen
+annualisé négatif mais assorti d'une volatilité très élevée, donc d'une forte incertitude.
+Le nommage « haussier / baissier / panique » du sujet est donc à nuancer : ce que le modèle identifie
+robustement est un régime de calme, un régime intermédiaire et un régime de turbulence.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/btc_regimes_viterbi.png}
+\caption{BTC : régimes décodés par Viterbi (usage ex post uniquement).}
+\end{figure}
+
+\subsection{Choix du nombre d'états}
+\input{tables/selection_btc.tex}
+\input{tables/selection_eth.tex}
+Sur la première fenêtre d'apprentissage, le BIC retient $K=\btcKBic$ (BTC) et $K=\ethKBic$ (ETH) et
+la validation hors échantillon $K=\btcKCv$ (BTC) et $K=\ethKCv$ (ETH), au-delà des trois régimes
+du sujet. Conformément au \S\ref{sec:gauss}, ces critères compensent probablement la mauvaise
+spécification des émissions : nous fixons $K=3$ pour l'interprétabilité et conservons les critères
+comme diagnostic.
+
+\subsection{Stratégies de trading et backtest hors échantillon}
+\paragraph{Protocole.} À chaque date $t$ (à partir d'une fenêtre de 730~jours, réentraînement tous les
+30~jours), le HMM et la standardisation sont estimés \emph{uniquement sur le passé} ; on calcule la probabilité
+filtrée $\alpha_t$ puis la prévision du régime de demain $\alpha_tA$. Deux stratégies :
+\begin{itemize}
+\item \textbf{directionnelle} : investi à 100\,\% si le rendement attendu $\mathbb E[r_{t+1}]>0$, sinon en liquidités ;
+\item \textbf{moyenne-variance} : exposition $w_t=\mathrm{clip}\big(\mathbb E[r_{t+1}]/(\gamma\,\mathrm{Var}[r_{t+1}]),0,1\big)$,
+$\gamma=2$, qui réduit l'exposition quand le HMM prévoit un régime turbulent (gestion de portefeuille à
+volatilité contrôlée, cf.~\cite{mm}).
+\end{itemize}
+Les frais sont de 10~points de base par variation de position ; les paramètres n'ont pas été
+optimisés sur la période de test.
+
+\input{tables/perf_btc.tex}
+\input{tables/perf_eth.tex}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/btc_equity_curve.png}
+\caption{BTC : valeur du portefeuille et drawdown hors échantillon.}\label{fig:equity_btc}
+\end{figure}
+
+\paragraph{Résultats.} Sur la période \btcStart{}--\btcEnd{} (\btcNDays{} jours), le \emph{Buy \& Hold} de BTC
+obtient un Sharpe de \btcSharpeBH{} contre \btcSharpeDir{} (directionnelle) et \btcSharpeMV{} (moyenne-variance) ;
+pour ETH : \ethSharpeBH{} contre \ethSharpeDir{} et \ethSharpeMV{}. \textbf{Aucune des deux stratégies ne bat le
+\emph{Buy \& Hold} en ratio de Sharpe.} La stratégie moyenne-variance réduit en revanche la volatilité
+(BTC : \btcVolMV{} contre \btcVolBH{}) et, pour BTC, le drawdown maximum (\btcMDDMV{} contre \btcMDDBH{}) ; ce
+dernier avantage n'apparaît pas pour ETH (\ethMDDMV{} contre \ethMDDBH{}). Le rendement composé annualisé est
+nettement inférieur à celui du \emph{Buy \& Hold} (BTC : \btcCAGRMV{} contre \btcCAGRBH{}) : les
+stratégies restent hors du marché pendant des phases de hausse (figure~\ref{fig:equity_btc}).
+
+\paragraph{Robustesse aux frais.} Les frais ne sont pas la cause de la sous-performance : même sans
+frais (0~pdb), le Sharpe des deux stratégies reste inférieur à celui du \emph{Buy \& Hold}, pour les deux actifs
+(tableaux~\ref{tab:couts_btc} et~\ref{tab:couts_eth}) ; ils dégradent ensuite davantage le Sharpe quand ils augmentent.
+\input{tables/couts_btc.tex}
+\input{tables/couts_eth.tex}
+
+\paragraph{Significativité.} Un bootstrap par blocs de 20~jours (2\,000~tirages, mêmes blocs pour la
+stratégie et le \emph{Buy \& Hold}) donne l'intervalle de confiance de l'écart de Sharpe
+(tableaux~\ref{tab:boot_btc} et~\ref{tab:boot_eth}). Tous les intervalles contiennent~0 : sur cet
+échantillon, \emph{on ne peut pas affirmer que les stratégies font moins bien} que le
+\emph{Buy \& Hold}, mais \emph{rien ne montre non plus qu'elles font mieux} ; l'incertitude est grande pour
+une seule trajectoire de prix.
+\input{tables/boot_btc.tex}
+\input{tables/boot_eth.tex}
+
+\subsection{Discussion et limites}
+\begin{itemize}
+\item Le signal du HMM porte sur la \emph{volatilité}, prévisible (regroupement), et non sur le signe du rendement
+journalier, quasi imprévisible : c'est cohérent avec les faits stylisés des rendements financiers~\cite{cont}.
+\item L'hypothèse gaussienne est rejetée (\S\ref{sec:gauss}) ; les émissions Student-t ou un mélange de gaussiennes sont la première
+amélioration à tester.
+\item Une seule source (Yahoo~Finance), deux actifs, une seule trajectoire historique : les conclusions
+sont exploratoires. Toute variante essayée sur cette même période (seuils, fréquence de réentraînement)
+relèverait du \emph{data snooping} et devrait être déclarée.
+\item Lissage et Viterbi servent à l'interprétation \emph{ex post}; seul le filtrage sert aux signaux.
+\end{itemize}
+
+%% ---------------------------------------------------------------------
+\section{Conclusion}
+Nous avons implémenté et validé un HMM gaussien complet, étudié la validité de son hypothèse de
+normalité sur BTC et ETH, et évalué sans anticipation une application au trading. Les régimes
+identifiés sont des régimes de volatilité ; le modèle gaussien est une approximation imparfaite des queues épaisses, et les
+stratégies fondées sur la prévision du régime ne surpassent pas le \emph{Buy \& Hold}, bien qu'elles réduisent la volatilité.
+Les perspectives sont : émissions Student-t / GMM-HMM, HMM semi-markovien, réentraînement plus
+fréquent, hystérésis sur les signaux pour réduire la rotation, ajout de variables de marché
+(\emph{funding rate}, intérêt ouvert).
+
+%% ---------------------------------------------------------------------
+\begin{thebibliography}{99}\small
+\bibitem{rabiner} L.~R. Rabiner, \emph{A tutorial on hidden Markov models and selected applications in speech recognition}, Proceedings of the IEEE, 77(2):257--286, 1989.
+\bibitem{baum} L.~E. Baum, T.~Petrie, G.~Soules, N.~Weiss, \emph{A maximization technique occurring in the statistical analysis of probabilistic functions of Markov chains}, Annals of Mathematical Statistics, 41(1):164--171, 1970.
+\bibitem{viterbi} A.~J. Viterbi, \emph{Error bounds for convolutional codes and an asymptotically optimum decoding algorithm}, IEEE Transactions on Information Theory, 13(2):260--269, 1967.
+\bibitem{hamilton} J.~D. Hamilton, \emph{A new approach to the economic analysis of nonstationary time series and the business cycle}, Econometrica, 57(2):357--384, 1989.
+\bibitem{zucchini} W.~Zucchini, I.~L. MacDonald, R.~Langrock, \emph{Hidden Markov Models for Time Series: An Introduction Using R}, 2nd ed., Chapman \& Hall/CRC, 2016.
+\bibitem{cont} R.~Cont, \emph{Empirical properties of asset returns: stylized facts and statistical issues}, Quantitative Finance, 1(2):223--236, 2001.
+\bibitem{mm} A.~Moreira, T.~Muir, \emph{Volatility-managed portfolios}, The Journal of Finance, 72(4):1611--1644, 2017.
+\bibitem{parkinson} M.~Parkinson, \emph{The extreme value method for estimating the variance of the rate of return}, The Journal of Business, 53(1):61--65, 1980.
+\bibitem{schwarz} G.~Schwarz, \emph{Estimating the dimension of a model}, Annals of Statistics, 6(2):461--464, 1978.
+\bibitem{akaike} H.~Akaike, \emph{A new look at the statistical model identification}, IEEE Transactions on Automatic Control, 19(6):716--723, 1974.
+\bibitem{jb} C.~M. Jarque, A.~K. Bera, \emph{Efficient tests for normality, homoscedasticity and serial independence of regression residuals}, Economics Letters, 6(3):255--259, 1980.
+\bibitem{sw} S.~S. Shapiro, M.~B. Wilk, \emph{An analysis of variance test for normality (complete samples)}, Biometrika, 52(3--4):591--611, 1965.
+\bibitem{lilliefors} H.~W. Lilliefors, \emph{On the Kolmogorov-Smirnov test for normality with mean and variance unknown}, Journal of the American Statistical Association, 62(318):399--402, 1967.
+\bibitem{article} \todo{référence de l'article scientifique analysé en Phase~1}
+\end{thebibliography}
+
+\end{document}

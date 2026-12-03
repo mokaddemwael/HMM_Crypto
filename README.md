@@ -17,6 +17,7 @@ Projet Math 5INFINI : modélisation et prédiction des régimes de marché (haus
 | `src/hmm_crypto/strategy.py` | **Walk-forward** : réentraînement périodique sur le passé seulement, probabilités filtrées, P(sₜ₊₁ \| x₁:ₜ) = αₜ·A |
 | `src/hmm_crypto/backtest.py` | Backtest vectorisé avec frais de transaction, Sharpe, Sortino, drawdown maximum, Calmar ; comparaison au Buy & Hold |
 | `src/hmm_crypto/plotting.py` | Figures pour le rapport |
+| `src/hmm_crypto/gaussianity.py` | **Tests de normalité** des features du HMM (Shapiro-Wilk, Jarque-Bera, D'Agostino, Lilliefors, Anderson-Darling, skewness, kurtosis) et **pseudo-résidus** du HMM pour vérifier si le mélange gaussien suffit |
 
 ## Installation
 
@@ -31,12 +32,29 @@ Dans VS Code, sélectionnez l'interpréteur `.venv` (Ctrl+Shift+P, puis « Pytho
 ## Utilisation
 
 ```bash
-pytest                                                    # 21 tests (algorithmes, causalité, backtest)
+pytest                                                    # 26 tests (algorithmes, causalité, backtest, normalité)
 python scripts/run_pipeline.py --source sim               # marché simulé (vérité connue)
 python scripts/run_pipeline.py --source yahoo --ticker BTC-USD
 python scripts/run_pipeline.py --source csv --csv data/raw/ma_base.csv --name base_encadrant
 python scripts/feature_ablation.py                        # quelles features permettent de retrouver les vrais régimes ?
 ```
+
+### Reproduire la Phase 3 (BTC, ETH, vérification gaussienne, rapport)
+
+```bash
+python collecte_donnees.py                                # télécharge data/raw/*.csv (Yahoo Finance)
+python scripts/verifier_gaussianite.py                    # histogrammes, Q-Q plots, tests de normalité, pseudo-résidus
+python scripts/run_pipeline.py --source csv --csv data/raw/BTC-USD_1d.csv --name BTC-USD
+python scripts/run_pipeline.py --source csv --csv data/raw/ETH-USD_1d.csv --name ETH-USD
+python scripts/run_pipeline.py --source sim --name simulation
+python scripts/make_report_assets.py                      # tableaux LaTeX + figures + macros dans report/
+python scripts/lint_latex.py                              # vérification statique des .tex (sans compilateur)
+```
+
+Puis compiler `report/rapport.tex` (rapport) et `report/soutenance.tex` (Beamer) avec `pdflatex`
+(deux passes). Les chiffres du texte viennent de `report/tables/macros.tex` (généré) : après un nouveau
+calcul, relire le texte qui les commente. Les champs `[À COMPLÉTER : ...]` (noms, date, article étudié)
+sont à renseigner par l'équipe.
 
 Options utiles : `--features log_ret,park_vol_20`, `--n-states 3`, `--select cv|bic|aic`, `--train-window 730`, `--refit-every 30`, `--cost-bps 10`, `--allow-short`.
 
