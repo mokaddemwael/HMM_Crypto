@@ -18,6 +18,9 @@ Projet Math 5INFINI : modélisation et prédiction des régimes de marché (haus
 | `src/hmm_crypto/backtest.py` | Backtest vectorisé avec frais de transaction, Sharpe, Sortino, drawdown maximum, Calmar ; comparaison au Buy & Hold |
 | `src/hmm_crypto/plotting.py` | Figures pour le rapport |
 | `src/hmm_crypto/gaussianity.py` | **Tests de normalité** des features du HMM (Shapiro-Wilk, Jarque-Bera, D'Agostino, Lilliefors, Anderson-Darling, skewness, kurtosis) et **pseudo-résidus** du HMM pour vérifier si le mélange gaussien suffit |
+| `src/hmm_crypto/student_t_hmm.py` | **HMM à émissions Student-$t$** (EM avec poids de échelle latents) |
+| `src/hmm_crypto/metrics.py` | Trois accuracy séparées : (a) signe du rendement, (b) régime de vol. via $\alpha_t A$, (c) récupération d'états simulés |
+| `src/hmm_crypto/simulate.py` | DGP legacy 3 états + **Hamilton 2 états** (vols séparés, récupération >85 %) |
 
 ## Installation
 
@@ -44,6 +47,8 @@ python scripts/feature_ablation.py                        # quelles features per
 ```bash
 python collecte_donnees.py                                # télécharge data/raw/*.csv (Yahoo Finance)
 python scripts/verifier_gaussianite.py                    # histogrammes, Q-Q plots, tests de normalité, pseudo-résidus
+python scripts/benchmark_accuracy.py                      # (a)(b)(c) accuracy, 2-state, Student-t, Hamilton sim
+python scripts/benchmark_accuracy.py --quick              # version rapide (smoke)
 python scripts/run_pipeline.py --source csv --csv data/raw/BTC-USD_1d.csv --name BTC-USD
 python scripts/run_pipeline.py --source csv --csv data/raw/ETH-USD_1d.csv --name ETH-USD
 python scripts/run_pipeline.py --source sim --name simulation

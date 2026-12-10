@@ -149,15 +149,46 @@ Kurtosis résiduelle : \textbf{BTC} \btcPseudoKOne{} ($K{=}1$) $\to$ \btcPseudoK
 $K=3$ ne suffit pas ; la normalité reste rejetée même à $K=7$.
 \end{frame}
 
-\begin{frame}{Validation sur marché simulé (vérité connue)}
-\begin{itemize}
-\item Trois régimes simulés : haussier, baissier, panique ; algorithmes exacts (tests).
-\item Récupération des régimes avec (rendement, volatilité 20~j) : précision de Viterbi \simAcc{}
-\item \textbf{Référence} : régime majoritaire $=$ \simBase{} des jours $\Rightarrow$ score \emph{faible}
-\item Régime panique rare (\simSharePanic{}) : quasi non identifiable ; baissier et panique mélangés
-\end{itemize}
+\begin{frame}{Trois « accuracy » différentes (ne pas les confondre)}
+\begin{enumerate}
+\item[(a)] Signe de $r_{t+1}$ : BTC~\accDirBtc, ETH~\accDirEth \quad ($\sim$50\,\% = fait stylisé)
+\item[(b)] Régime de vol.\ demain via $\alpha_t A$ : BTC~\accVolBtc, ETH~\accVolEth
+\item[(c)] Récupération d'états \emph{simulés} (Viterbi + appariement des labels)
+\end{enumerate}
 \vspace{1ex}
-$\Rightarrow$ la reconstruction des régimes dépend des variables d'observation et des fréquences d'états.
+Une cible à 80\,\% sur (a) est irréaliste. Le HMM prédit la \textbf{volatilité}, pas le signe.
+\end{frame}
+
+\begin{frame}{Validation simulée : chevauchement vs séparation}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Legacy 3 états}\\(bull/bear/panic, vols proches)
+\begin{itemize}
+\item Viterbi : \simLegacyAcc
+\item Majority : \simBase
+\item Panique rare (\simSharePanic)
+\end{itemize}
+$\Rightarrow$ $\sim$57\,\% = propriété du DGP
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{Hamilton 2 états}\\(Low-Vol Bull / High-Vol Bear)
+\begin{itemize}
+\item Vols $1\,\%$ vs $5{,}5\,\%$
+\item Viterbi : \simHamiltonAcc\\(max \simHamiltonMax)
+\item Cible 85\,\% : \textbf{atteinte}
+\end{itemize}
+$\Rightarrow$ les algos marchent si le DGP est séparé
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Extensions : log-vol, $K{=}2$, Student-$t$}
+\begin{itemize}
+\item \textbf{Features} : $\log\sigma$, Parkinson, Garman--Klass (causales ; pas d'indicateurs retail)
+\item \textbf{$K=2$} (calme / turbulent) : aligné sur la prévision de régime de vol.
+\item \textbf{Émissions Student-$t$} ($\nu\approx 3$) : EM avec poids $u_t=( \nu+d)/(\nu+\delta_t)$
+\item Comparaison walk-forward sans anticipation : \texttt{scripts/benchmark\_accuracy.py}
+\end{itemize}
 \end{frame}
 
 \begin{frame}{Régimes estimés sur BTC (ex post)}

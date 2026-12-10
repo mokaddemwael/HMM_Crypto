@@ -32,6 +32,40 @@ def parkinson_volatility(high: pd.Series, low: pd.Series, window: int = 20) -> p
     return np.sqrt(hl2.rolling(window, min_periods=window).mean() / (4.0 * np.log(2.0)))
 
 
+def parkinson_vol_1d(high: pd.Series, low: pd.Series) -> pd.Series:
+    """Single-day Parkinson volatility: sqrt( ln(H/L)^2 / (4 ln 2) ). Causal (day t only)."""
+    return np.sqrt((np.log(high / low) ** 2) / (4.0 * np.log(2.0)))
+
+
+def garman_klass_volatility(
+    open_: pd.Series, high: pd.Series, low: pd.Series, close: pd.Series, window: int = 20
+) -> pd.Series:
+    """Garman-Klass (1980) OHLC estimator (more efficient than Parkinson).
+
+    sigma^2 = 0.5 * ln(H/L)^2 - (2 ln 2 - 1) * ln(C/O)^2
+    Rolling mean then square root. Uses only information available at the close of t.
+    """
+    hl = np.log(high / low) ** 2
+    co = np.log(close / open_) ** 2
+    gk = 0.5 * hl - (2.0 * np.log(2.0) - 1.0) * co
+    return np.sqrt(gk.clip(lower=0.0).rolling(window, min_periods=window).mean())
+
+
+def garman_klass_vol_1d(
+    open_: pd.Series, high: pd.Series, low: pd.Series, close: pd.Series
+) -> pd.Series:
+    """Single-day Garman-Klass volatility. Causal (OHLC of day t only)."""
+    hl = np.log(high / low) ** 2
+    co = np.log(close / open_) ** 2
+    gk = 0.5 * hl - (2.0 * np.log(2.0) - 1.0) * co
+    return np.sqrt(gk.clip(lower=0.0))
+
+
+def log_volatility(vol: pd.Series, eps: float = 1e-12) -> pd.Series:
+    """ln(vol + eps). Log-volatility is much closer to Gaussian than raw volatility."""
+    return np.log(vol.clip(lower=0.0) + eps)
+
+
 def rsi(close: pd.Series, window: int = 14) -> pd.Series:
     """Relative Strength Index with Wilder's smoothing (alpha = 1/window). In [0, 100]."""
     delta = close.diff()
@@ -81,12 +115,23 @@ def build_features(df: pd.DataFrame, vol_window: int = 20) -> pd.DataFrame:
     feats["log_ret_5"] = np.log(close).diff(5)  # weekly momentum
     feats[f"vol_{vol_window}"] = realized_volatility(feats["log_ret"], vol_window)
     feats[f"park_vol_{vol_window}"] = parkinson_volatility(df["high"], df["low"], vol_window)
-    # Instantaneous (single-day) volatility proxy: log of the intraday range.
-    # Unlike rolling windows it is not autocorrelated by construction, so it
-    # respects the HMM assumption that x_t | s_t is independent of x_{t-1}.
+    feats[f"gk_vol_{vol_window}"] = garman_klass_volatility(
+        df["open"], df["high"], df["low"], close, vol_window
+    )
+    # Instantaneous (single-day) volatility proxies: use OHLC of day t only.
+    # Unlike rolling windows they are not autocorrelated by construction, so they
+    # respect the HMM assumption that x_t | s_t is independent of x_{t-1}.
     # Rolling features make BIC over-select K (see docs/notes_methodo.md).
     hl = np.log(df["high"] / df["low"])
     feats["log_range"] = np.log(hl.clip(lower=1e-6))
+    feats["park_vol_1d"] = parkinson_vol_1d(df["high"], df["low"])
+    feats["gk_vol_1d"] = garman_klass_vol_1d(df["open"], df["high"], df["low"], close)
+    # Log-volatility: closer to Gaussian, reduces estimation noise for HMM emissions
+    feats[f"log_vol_{vol_window}"] = log_volatility(feats[f"vol_{vol_window}"])
+    feats[f"log_park_vol_{vol_window}"] = log_volatility(feats[f"park_vol_{vol_window}"])
+    feats[f"log_gk_vol_{vol_window}"] = log_volatility(feats[f"gk_vol_{vol_window}"])
+    feats["log_park_vol_1d"] = log_volatility(feats["park_vol_1d"])
+    feats["log_gk_vol_1d"] = log_volatility(feats["gk_vol_1d"])
     feats["rsi_14"] = rsi(close, 14)
     m = macd(close)
     # Normalise the MACD histogram by price so it is comparable across assets/eras

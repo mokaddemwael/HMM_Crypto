@@ -189,18 +189,65 @@ il explique pourquoi le BIC cherche à ajouter des états.
 \emph{Limites :} diagnostic en échantillon (paramètres estimés sur les mêmes données) ;
 \emph{pistes :} émissions Student-t, mélange de gaussiennes par état, HMM semi-markovien.
 
+\subsection{Trois notions d'« accuracy » (ne pas les confondre)}\label{sec:acc}
+Une cible du type « 80\,\% de précision » n'a de sens que si l'on précise \emph{ce qui} est prédit.
+Nous séparons trois quantités incompatibles (script \texttt{scripts/benchmark\_accuracy.py}) :
+
+\begin{enumerate}
+\item[(a)] \textbf{Signe du rendement de demain} $\mathrm{sign}(r_{t+1})$, prévu via
+$\mathbb E[r_{t+1}\mid x_{1:t}]$. Sur les cryptomonnaies réelles, cette accuracy est
+naturellement proche de 50\,\% (fait stylisé~\cite{cont}) : BTC~\accDirBtc, ETH~\accDirEth.
+\item[(b)] \textbf{Régime de volatilité de demain} (Low-Vol vs High-Vol), prévu via la loi
+filtrée $\P(s_{t+1}\mid x_{1:t})=\alpha_t A$ (aucune anticipation). Le seuil $|r|>\tau$ qui
+définit « High-Vol » est estimé sur la fenêtre d'apprentissage seule. Meilleure accuracy
+obtenue : BTC~\accVolBtc, ETH~\accVolEth.
+\item[(c)] \textbf{Récupération des états cachés simulés} (chemin de Viterbi vs vérité, après
+appariement optimal des labels). Ce n'est \emph{pas} une prévision hors échantillon : c'est un
+contrôle que les algorithmes fonctionnent quand le DGP est bien spécifié.
+\end{enumerate}
+\input{tables/acc_diagnose.tex}
+
+\paragraph{Conséquence pour le jury.} Exiger $\sim$80\,\% sur (a) est irréaliste. Sur (b), un HMM
+à 2~états (calme / turbulent) avec des variables de volatilité bien choisies est le cadre adapté.
+Sur (c), voir ci-dessous.
+
+\subsection{Variables d'observation : log-volatilité, Parkinson, Garman--Klass}
+La volatilité brute est asymétrique et à queues épaisses ; son logarithme est nettement plus proche
+d'une gaussienne (moindre kurtosis, cf.\ tests dans \texttt{results/accuracy/}). Nous utilisons
+également les estimateurs de Parkinson~\cite{parkinson} et Garman--Klass (OHLC), en version
+journalière (respectent $x_t\perp x_{t-1}\mid s_t$) et en version glissante 20~jours. Aucun
+indicateur de trading « retail » (RSI/MACD hors diagnostic) n'entre dans le modèle principal.
+
+\subsection{HMM à 2 états et émissions Student-$t$}
+Le diagnostic de gaussianité (\S\ref{sec:gauss}) motive deux extensions, toutes deux sans
+anticipation :
+\begin{itemize}
+\item un HMM gaussien à $K=2$ (calme / turbulent), plus interprétable que $K=3$ et aligné sur (b) ;
+\item un HMM à émissions Student-$t$ (EM avec poids de échelle latents $u_t$, $\nu$ fixé à~$3$,
+proche de l'estimation marginale $\nu\approx\btcNu$).
+\end{itemize}
+La comparaison (vraisemblance, BIC, kurtosis des pseudo-résidus, accuracy (b) en walk-forward)
+est produite par \texttt{scripts/benchmark\_accuracy.py}.
+
 \subsection{Validation sur marché simulé}
 Les algorithmes sont exacts (tests contre l'énumération exhaustive), mais cela ne garantit pas que
-les \emph{régimes} soient bien retrouvés avec des variables réalistes. Sur un marché synthétique à
-trois régimes connus (haussier, baissier, panique), le HMM entraîné avec les variables (rendement,
-volatilité sur 20~jours) obtient une précision de Viterbi de \simAcc{} (après appariement optimal des
-états). Ce score est \textbf{faible} : le régime haussier occupe \simShareBull{} des jours et un
-classifieur « toujours haussier » atteindrait \simBase{}, tandis que le régime panique (\simSharePanic{} des
-jours) est rare, donc quasi non identifiable. Le tableau~\ref{tab:regimes_sim} montre que le régime
-« calme » correspond au régime haussier simulé, alors que baissier et panique sont mélangés dans le régime
-« turbulent » : la volatilité sert de critère principal. La reconstruction des régimes dépend donc
-fortement des variables d'observation (\texttt{scripts/feature\_ablation.py}) et des fréquences des états.
+les \emph{régimes} soient bien retrouvés. Deux DGP :
+
+\paragraph{DGP legacy à 3 états (bull / bear / panic).}
+Les gaussiennes conditionnelles \emph{se chevauchent} ($\sigma_{\mathrm{bull}}=2{,}5\,\%$,
+$\sigma_{\mathrm{bear}}=3{,}5\,\%$). La précision de Viterbi moyenne est \simLegacyAcc{}
+(après appariement des labels). Le régime haussier occupe \simShareBull{} des jours : un
+classifieur « toujours haussier » atteint \simBase{}. Le régime panique (\simSharePanic{}) est rare
+et quasi non identifiable. Ce $\sim$57\,\% n'est donc \textbf{pas} un échec d'implémentation : c'est
+une propriété du DGP (chevauchement + déséquilibre).
 \input{tables/regimes_sim.tex}
+
+\paragraph{DGP Hamilton à 2 états (Low-Vol Bull / High-Vol Bear).}
+Volatilités bien séparées ($1\,\%$ vs $5{,}5\,\%$ par jour), transitions persistantes. Sous bonne
+spécification, la récupération de Viterbi (labels appariés) atteint en moyenne \simHamiltonAcc{}
+(max.\ \simHamiltonMax{}), au-dessus de la cible de 85\,\%. Cela démontre que les algorithmes
+récupèrent les états \emph{lorsque les hypothèses tiennent} ; l'écart avec les cryptos réelles
+vient de la mauvaise spécification (queues épaisses, variables autocorrélées), pas d'un bug.
 
 \subsection{Régimes estimés sur BTC et ETH}
 Le tableau~\ref{tab:regimes_btc} (BTC) et le tableau~\ref{tab:regimes_eth} (ETH) donnent les
@@ -289,12 +336,12 @@ relèverait du \emph{data snooping} et devrait être déclarée.
 
 %% ---------------------------------------------------------------------
 \section{Conclusion}
-Nous avons implémenté et validé un HMM gaussien complet, étudié la validité de son hypothèse de
-normalité sur BTC et ETH, et évalué sans anticipation une application au trading. Les régimes
-identifiés sont des régimes de volatilité ; le modèle gaussien est une approximation imparfaite des queues épaisses, et les
-stratégies fondées sur la prévision du régime ne surpassent pas le \emph{Buy \& Hold}, bien qu'elles réduisent la volatilité.
-Les perspectives sont : émissions Student-t / GMM-HMM, HMM semi-markovien, réentraînement plus
-fréquent, hystérésis sur les signaux pour réduire la rotation, ajout de variables de marché
+Nous avons implémenté et validé un HMM gaussien (et Student-$t$) complet, clarifié trois notions
+d'« accuracy », et montré qu'un DGP Hamilton bien séparé est récupéré à $\sim$90\,\% tandis que le
+signe journalier reste à $\sim$50\,\% sur les cryptos réelles. Les régimes identifiés sont des régimes
+de volatilité ; le modèle gaussien approxime mal les queues épaisses ; les stratégies fondées sur
+la prévision du régime ne battent pas le \emph{Buy \& Hold} en Sharpe. Perspectives : $\nu$ libre
+par état, GMM-HMM, HMM semi-markovien, hystérésis sur les signaux, variables de marché
 (\emph{funding rate}, intérêt ouvert).
 
 %% ---------------------------------------------------------------------

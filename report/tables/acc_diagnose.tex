@@ -1,0 +1,16 @@
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{llrrrr}
+\toprule
+Actif & Cible & Accuracy & Baseline & $N$ & Interprétation \\
+\midrule
+BTC-USD & (a) signe $r_{t+1}$ & 50.8\,\% & 50.5\,\% & 2481 & imprévisible (fait stylisé) \\
+BTC-USD & (b) régime de vol. $t{+}1$ & 57.8\,\% & 51.3\,\% & 2481 & prévisible (clustering) \\
+ETH-USD & (a) signe $r_{t+1}$ & 50.0\,\% & 51.8\,\% & 2481 & imprévisible (fait stylisé) \\
+ETH-USD & (b) régime de vol. $t{+}1$ & 57.2\,\% & 51.4\,\% & 2481 & prévisible (clustering) \\
+\bottomrule
+\end{tabular}
+\caption{Deux accuracy incomparables. (a) direction du rendement : $\sim$50\,\%. (b) régime de volatilité Low/High prévu via $\alpha_t A$ (sans anticipation).}
+\label{tab:acc_diagnose}
+\end{table}

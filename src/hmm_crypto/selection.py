@@ -78,7 +78,7 @@ def choose_k(sel: pd.DataFrame, criterion: str = "bic") -> int:
 
 
 def regime_statistics(
-    model: GaussianHMM, X: np.ndarray, returns: np.ndarray, periods_per_year: int = 365
+    model, X: np.ndarray, returns: np.ndarray, periods_per_year: int = 365
 ) -> pd.DataFrame:
     """Posterior-weighted statistics of the *raw* log-returns in each state."""
     gamma = model.predict_proba(X)                     # P(etat k | donnees) pour chaque jour
