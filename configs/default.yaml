@@ -23,7 +23,21 @@ splits:
   fit_end: "2022-12-31"
   validation_end: "2024-12-31"
 
+features:
+  # Variables d'observation du HMM final du notebook (cellule 71) :
+  # Rendement, Log_Amplitude, Variation_LogVolume (+ Log_Volatilite_30j).
+  with_volatility: true
+  volatility_window: 30
+  # Indicateurs techniques ajoutés aux observations (sujet : RSI, MACD).
+  # Vide = modèle de l'équipe à 4 variables. Choix fait sur la validation
+  # par python -m hmm_crypto.pipelines.regime_selection.
+  extra: []
+
 hmm:
+  # Nombre d'états retenu par l'équipe (notebook, cellules 66 et 72).
+  selected_states:
+    BTC-USD: 7
+    ETH-USD: 8
   n_states_grid: [2, 3, 4, 5, 6, 7, 8]
   covariance_type: "full"
   n_iter: 800
@@ -31,8 +45,20 @@ hmm:
   min_covar: 1.0e-3
   restarts_seeds: [0, 7, 13, 23, 42]
 
+indicators:
+  # Paramètres usuels de la littérature (Wilder 1978, Appel 1979).
+  rsi_window: 14
+  rsi_lower: 30
+  rsi_upper: 70
+  macd_fast: 12
+  macd_slow: 26
+  macd_signal: 9
+
 backtest:
   # Hypothèses de frictions de marché (à justifier dans le rapport).
   fees_bps: 10          # frais par transaction, en points de base
   slippage_bps: 5       # glissement de prix, en points de base
   periods_per_year: 365 # les cryptomonnaies cotent 7 jours sur 7
+  # Seuils (rendement log journalier attendu, en %) testés pour la stratégie HMM :
+  # choisis sur la validation, jamais sur le test.
+  hmm_thresholds: [-0.10, -0.05, 0.0, 0.05, 0.10, 0.20]

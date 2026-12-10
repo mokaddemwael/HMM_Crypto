@@ -36,6 +36,11 @@ dev = [
 dashboard = [
     "streamlit>=1.36,<2",
 ]
+# Extension avancée du sujet (LSTM-HMM). Installer la version CPU :
+#   pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.5,<3"
+deep = [
+    "torch>=2.5,<3",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

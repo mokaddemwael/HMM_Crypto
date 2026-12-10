@@ -46,8 +46,20 @@ class SplitConfig:
     validation_end: date
 
 
+# Variables d'observation optionnelles (indicateurs techniques du sujet).
+ALLOWED_EXTRA_FEATURES = frozenset({"RSI", "MACD_pct"})
+
+
+@dataclass(frozen=True)
+class FeatureConfig:
+    with_volatility: bool
+    volatility_window: int
+    extra: tuple[str, ...] = ()
+
+
 @dataclass(frozen=True)
 class HMMConfig:
+    selected_states: dict[str, int]
     n_states_grid: tuple[int, ...]
     covariance_type: str
     n_iter: int
@@ -57,10 +69,21 @@ class HMMConfig:
 
 
 @dataclass(frozen=True)
+class IndicatorConfig:
+    rsi_window: int
+    rsi_lower: float
+    rsi_upper: float
+    macd_fast: int
+    macd_slow: int
+    macd_signal: int
+
+
+@dataclass(frozen=True)
 class BacktestConfig:
     fees_bps: float
     slippage_bps: float
     periods_per_year: int
+    hmm_thresholds: tuple[float, ...]
 
 
 @dataclass(frozen=True)
@@ -69,7 +92,9 @@ class ProjectConfig:
     seed: int
     data: DataConfig
     splits: SplitConfig
+    features: FeatureConfig
     hmm: HMMConfig
+    indicators: IndicatorConfig
     backtest: BacktestConfig
 
 
@@ -126,7 +151,39 @@ def _parse_data(raw: dict[str, Any], root: Path) -> DataConfig:
     )
 
 
-def _parse_hmm(raw: dict[str, Any]) -> HMMConfig:
+def _parse_features(raw: dict[str, Any]) -> FeatureConfig:
+    with_vol = raw.get("with_volatility")
+    if not isinstance(with_vol, bool):
+        raise ConfigError("features.with_volatility : booléen attendu")
+    window = _positive_int(raw.get("volatility_window"), "features.volatility_window")
+    if window < 2:
+        raise ConfigError("features.volatility_window : au moins 2 jours")
+    extra_raw = raw.get("extra", [])
+    if not isinstance(extra_raw, list):
+        raise ConfigError("features.extra : liste attendue")
+    unknown = [e for e in extra_raw if e not in ALLOWED_EXTRA_FEATURES]
+    if unknown:
+        raise ConfigError(
+            f"features.extra : variables inconnues {unknown} "
+            f"(autorisées : {sorted(ALLOWED_EXTRA_FEATURES)})"
+        )
+    if len(set(extra_raw)) != len(extra_raw):
+        raise ConfigError("features.extra : doublons")
+    return FeatureConfig(with_volatility=with_vol, volatility_window=window, extra=tuple(extra_raw))
+
+
+def _parse_hmm(raw: dict[str, Any], assets: dict[str, str]) -> HMMConfig:
+    selected_raw = raw.get("selected_states")
+    if not isinstance(selected_raw, dict):
+        raise ConfigError("hmm.selected_states : dictionnaire actif -> nombre d'états attendu")
+    selected: dict[str, int] = {}
+    for ticker, n in selected_raw.items():
+        if ticker not in assets:
+            raise ConfigError(f"hmm.selected_states : actif non déclaré {ticker!r}")
+        selected[str(ticker)] = _positive_int(n, f"hmm.selected_states.{ticker}")
+        if selected[str(ticker)] < 2:
+            raise ConfigError("hmm.selected_states : un HMM a au moins 2 états")
+
     grid = raw.get("n_states_grid")
     if not isinstance(grid, list) or not grid:
         raise ConfigError("hmm.n_states_grid : liste non vide attendue")
@@ -143,12 +200,46 @@ def _parse_hmm(raw: dict[str, Any]) -> HMMConfig:
         raise ConfigError("hmm.restarts_seeds : liste non vide attendue")
 
     return HMMConfig(
+        selected_states=selected,
         n_states_grid=states,
         covariance_type=str(cov),
         n_iter=_positive_int(raw.get("n_iter"), "hmm.n_iter"),
         tol=_non_negative_float(raw.get("tol"), "hmm.tol"),
         min_covar=_non_negative_float(raw.get("min_covar"), "hmm.min_covar"),
         restarts_seeds=tuple(int(s) for s in seeds),
+    )
+
+
+def _parse_indicators(raw: dict[str, Any]) -> IndicatorConfig:
+    cfg = IndicatorConfig(
+        rsi_window=_positive_int(raw.get("rsi_window"), "indicators.rsi_window"),
+        rsi_lower=_non_negative_float(raw.get("rsi_lower"), "indicators.rsi_lower"),
+        rsi_upper=_non_negative_float(raw.get("rsi_upper"), "indicators.rsi_upper"),
+        macd_fast=_positive_int(raw.get("macd_fast"), "indicators.macd_fast"),
+        macd_slow=_positive_int(raw.get("macd_slow"), "indicators.macd_slow"),
+        macd_signal=_positive_int(raw.get("macd_signal"), "indicators.macd_signal"),
+    )
+    if not 0 < cfg.rsi_lower < cfg.rsi_upper < 100:
+        raise ConfigError("indicators : il faut 0 < rsi_lower < rsi_upper < 100")
+    if cfg.macd_fast >= cfg.macd_slow:
+        raise ConfigError("indicators : macd_fast doit être < macd_slow")
+    return cfg
+
+
+def _parse_backtest(raw: dict[str, Any]) -> BacktestConfig:
+    thresholds = raw.get("hmm_thresholds")
+    if not isinstance(thresholds, list) or not thresholds:
+        raise ConfigError("backtest.hmm_thresholds : liste non vide attendue")
+    values: list[float] = []
+    for t in thresholds:
+        if isinstance(t, bool) or not isinstance(t, int | float):
+            raise ConfigError(f"backtest.hmm_thresholds : nombre attendu, reçu {t!r}")
+        values.append(float(t))
+    return BacktestConfig(
+        fees_bps=_non_negative_float(raw.get("fees_bps"), "backtest.fees_bps"),
+        slippage_bps=_non_negative_float(raw.get("slippage_bps"), "backtest.slippage_bps"),
+        periods_per_year=_positive_int(raw.get("periods_per_year"), "backtest.periods_per_year"),
+        hmm_thresholds=tuple(values),
     )
 
 
@@ -176,18 +267,13 @@ def load_config(path: str | Path | None = None, root: Path | None = None) -> Pro
             "Découpage incohérent : il faut start < fit_end < validation_end < end_inclusive"
         )
 
-    bt = _section(raw, "backtest")
-    backtest = BacktestConfig(
-        fees_bps=_non_negative_float(bt.get("fees_bps"), "backtest.fees_bps"),
-        slippage_bps=_non_negative_float(bt.get("slippage_bps"), "backtest.slippage_bps"),
-        periods_per_year=_positive_int(bt.get("periods_per_year"), "backtest.periods_per_year"),
-    )
-
     return ProjectConfig(
         root=base,
         seed=_positive_int(project.get("seed"), "project.seed"),
         data=data,
         splits=splits,
-        hmm=_parse_hmm(_section(raw, "hmm")),
-        backtest=backtest,
+        features=_parse_features(_section(raw, "features")),
+        hmm=_parse_hmm(_section(raw, "hmm"), data.assets),
+        indicators=_parse_indicators(_section(raw, "indicators")),
+        backtest=_parse_backtest(_section(raw, "backtest")),
     )

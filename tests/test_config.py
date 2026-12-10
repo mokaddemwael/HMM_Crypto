@@ -72,3 +72,54 @@ def test_yaml_code_execution_is_refused(project: Path) -> None:
     )
     with pytest.raises(yaml.YAMLError):
         load_config(root=project)
+
+
+@pytest.mark.parametrize(
+    ("section", "patch", "message"),
+    [
+        ("features", {"with_volatility": "oui"}, "booléen"),
+        ("features", {"volatility_window": 1}, "au moins 2 jours"),
+        ("hmm", {"selected_states": [7]}, "dictionnaire"),
+        ("hmm", {"selected_states": {"DOGE-USD": 3}}, "non déclaré"),
+        ("hmm", {"selected_states": {"BTC-USD": 1}}, "au moins 2 états"),
+        ("hmm", {"covariance_type": "banana"}, "covariance_type"),
+        ("hmm", {"restarts_seeds": []}, "restarts_seeds"),
+        ("hmm", {"n_states_grid": []}, "n_states_grid"),
+    ],
+)
+def test_rejects_invalid_model_sections(
+    project: Path, section: str, patch: dict[str, object], message: str
+) -> None:
+    _rewrite(project, lambda raw: raw[section].update(patch))
+    with pytest.raises(ConfigError, match=message):
+        load_config(root=project)
+
+
+def test_model_sections_are_parsed(config: ProjectConfig) -> None:
+    assert config.features.with_volatility is True
+    assert config.features.volatility_window == 30
+    assert config.hmm.selected_states == {"BTC-USD": 7, "ETH-USD": 8}
+
+
+@pytest.mark.parametrize(
+    ("section", "patch", "message"),
+    [
+        ("indicators", {"rsi_lower": 80}, "rsi_lower < rsi_upper"),
+        ("indicators", {"macd_fast": 30}, "macd_fast"),
+        ("indicators", {"rsi_window": 0}, "rsi_window"),
+        ("backtest", {"hmm_thresholds": []}, "hmm_thresholds"),
+        ("backtest", {"hmm_thresholds": ["haut"]}, "nombre attendu"),
+    ],
+)
+def test_rejects_invalid_strategy_sections(
+    project: Path, section: str, patch: dict[str, object], message: str
+) -> None:
+    _rewrite(project, lambda raw: raw[section].update(patch))
+    with pytest.raises(ConfigError, match=message):
+        load_config(root=project)
+
+
+def test_strategy_sections_are_parsed(config: ProjectConfig) -> None:
+    assert config.indicators.rsi_window == 14
+    assert (config.indicators.macd_fast, config.indicators.macd_slow) == (12, 26)
+    assert 0.0 in config.backtest.hmm_thresholds

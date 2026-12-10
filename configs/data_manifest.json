@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "created_at_utc": "2026-12-03T20:21:24+00:00",
+  "files": {
+    "data/raw/BTC-USD_1d.csv": {
+      "sha256": "06b18326a119a4b80eb55b317aa53f9b716101ba105f3195f0d3d2b80a86f8ec",
+      "bytes": 313822
+    },
+    "data/raw/BTC-USD_metadata.json": {
+      "sha256": "b93d2ac983e5bcf9977e9a8ba732a0719dfa9bc48c4f07c8cdc633bc62b7955f",
+      "bytes": 402
+    }
+  }
+}

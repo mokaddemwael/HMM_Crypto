@@ -72,4 +72,4 @@ jobs:
 
       - name: Recherche de secrets (detect-secrets)
         run: |
-          git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline
+          git ls-files -z -- . ":(exclude)configs/data_manifest.json" | xargs -0 detect-secrets-hook --baseline .secrets.baseline
